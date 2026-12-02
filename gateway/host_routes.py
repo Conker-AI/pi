@@ -105,16 +105,22 @@ def router(app, session, admit_write):
                     raise ValueError()
             except ValueError:
                 raise AuthError("Invalid native authentication operation.", 422) from None
-            # Signing in with API billing spends money per call; with the plan it doesn't.
+            # Signing in with API billing spends money per call; with the plan it doesn't, and
+            # pasting the plan's code or cancelling is part of that sign-in: the session is enough.
             admit_write(request, body, password=body.get("billing") == "api")
         try:
             return JSONResponse(
                 await run_in_threadpool(
-                    native_claude.request, app.state.provider_transport, request.method, body
+                    lambda: native_claude.request(
+                        app.state.provider_transport,
+                        request.method,
+                        body,
+                        socket=app.state.config.provider_control_socket,
+                    )
                 )
             )
         except ProviderControlError as exc:
-            raise AuthError(str(exc), 503) from None
+            raise AuthError(str(exc), getattr(exc, "status", 503)) from None
 
     async def native_session_request(request: Request, action: str, identity: str | None = None):
         from starlette.concurrency import run_in_threadpool
