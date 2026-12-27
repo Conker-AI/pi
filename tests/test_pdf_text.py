@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from pypdf import PdfWriter
+from pypdf.actions import JavaScript
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from pi.content import attachments, pdf_text
@@ -42,7 +43,7 @@ def document(pages=("First page", "Second page"), *, password=None, script=False
     if password:
         writer.encrypt(password)
     if script:
-        writer.add_js("app.launchURL('https://example.invalid/private');")
+        writer.add_open_action(JavaScript("app.launchURL('https://example.invalid/private');"))
     output = io.BytesIO()
     writer.write(output)
     return output.getvalue()
@@ -76,6 +77,20 @@ def test_invalid_encrypted_empty_and_excessive_pdfs_are_explicit(raw, reason):
     text, status, detail = attachments._extract(raw, "application/pdf")
     assert text is None and status == "unsupported" and reason in detail
     assert "private-pass" not in detail
+
+
+def test_a_small_file_that_unpacks_past_the_parser_limit_is_refused():
+    # 9 MiB unpacked: over the worker's 8 MiB limit, under pypdf's own default.
+    writer = PdfWriter()
+    stream = DecodedStreamObject()
+    stream.set_data(b"BT (Real text) Tj ET" + b" " * (9 * 1024 * 1024))
+    page = writer.add_blank_page(width=600, height=800)
+    page[NameObject("/Contents")] = writer._add_object(stream.flate_encode())
+    output = io.BytesIO()
+    writer.write(output)
+    assert len(output.getvalue()) < 100_000
+    with pytest.raises(pdf_text.PDFError, match="damaged"):
+        pdf_text.extract(output.getvalue(), 200_000)
 
 
 def test_worker_timeout_returns_fixed_error_and_releases_slot(monkeypatch):
