@@ -266,7 +266,10 @@ app.include_router(inference_api.router(lambda: app.state, require_owner))
 app.include_router(model_profiles_api.router(lambda: app.state.store, require_admin))
 app.include_router(
     auto_settings_api.router(
-        lambda: app.state.store, lambda: app.state.router.adapters(), require_key
+        lambda: app.state.store,
+        lambda: app.state.router.adapters(),
+        lambda: app.state.loop,
+        require_key,
     )
 )
 app.include_router(
