@@ -18,6 +18,8 @@ def store(tmp_path):
         yield value
 
 
+# Claude's own tool markup, written out as text (seen in a real scheduled check-in).
+MARKUP = '<invoke name="t_echo">\n<parameter name="text">hi</parameter>\n</invoke>'
 BAD_REQUESTS = [
     '{"tool":"None needed","args":{}}',
     '{"tool":"local_companion","args":{"scope":"conversation","query":"hello"}}',
@@ -48,6 +50,10 @@ RETRIED_REQUESTS = [
     CALL + "\nI ran this.",
     '{"text": "hi"}',
     '```json\n{"text": "hi"}\n```',
+    MARKUP,
+    MARKUP + "\n</invoke>\nait\n\n\n" + MARKUP,
+    "Let me look that up.\n\n" + MARKUP,
+    f"<function_calls>\n{MARKUP}\n</function_calls>",
 ]
 
 
@@ -140,6 +146,9 @@ def test_invalid_request_fails_without_dispatch_or_completed_answer(store, outpu
         '{"data":{"tool":"A tool name inside ordinary data"}}',
         f"An example is {CALL}; this is only an explanation.",
         f"The request format is illustrated below:\n```json\n{CALL}\n```",
+        f"Claude writes it like this:\n```xml\n{MARKUP}\n```",
+        f"```\n{MARKUP}\n```",
+        'In Claude\'s own format a request starts with <invoke name="t_echo">.',
     ],
 )
 def test_plain_answers_and_quoted_examples_still_complete(store, output):

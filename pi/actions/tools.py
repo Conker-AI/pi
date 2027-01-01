@@ -28,6 +28,11 @@ _REQUEST_FIELD = re.compile(
     r"""(?:^|[,{])\s*["'](?:tool|tool_calls|function_call)["']\s*:"""
     r"""|["']type["']\s*:\s*["'](?:tool_use|function_call)["']"""
 )
+# A provider's own tool markup written out as text. Claude does this at times when it runs without
+# native tools: the reply starts a line with <invoke name="..."> instead of the JSON request.
+_NATIVE_MARKUP = re.compile(
+    r"""^\s*<(?:[a-z]+:)?(?:function_calls\s*>|invoke\s+name\s*=\s*["'])""", re.IGNORECASE
+)
 _FENCE = re.compile(r"^```(?:json)?\s*\n(.*?)\n```$", re.DOTALL | re.IGNORECASE)
 # Prose that says the model itself is about to act: "I'll use", "let me run", "I am calling".
 # An explanation of the format ("the request format is illustrated below") says no such thing.
@@ -60,9 +65,10 @@ class ToolCall:
     args: dict
 
 
-# The invalid outputs the turn asks for again, once, because small models make them: a request
+# The invalid outputs the turn asks for again, once, because models make them: a request
 # wrapped in prose (or narrated and quoted in a code block), request JSON that does not parse, a
-# tool's arguments without the request, and an input name with something added to it.
+# tool's arguments without the request, an input name with something added to it, and a request
+# in the provider's own tool markup.
 MIXED = "The model mixed a tool request with other text. This request was not executed."
 MALFORMED = "The model returned malformed or oversized tool JSON. This request was not executed."
 BARE = (
@@ -72,7 +78,10 @@ BARE = (
 KEY = (
     "The model wrote a tool input's name with something added to it. This request was not executed."
 )
-RETRIED = (MIXED, MALFORMED, BARE, KEY)
+NATIVE = (
+    "The model wrote a tool request in another format than JSON. This request was not executed."
+)
+RETRIED = (MIXED, MALFORMED, BARE, KEY, NATIVE)
 # What the retry note tells the model was wrong, when Pi knows nothing more specific.
 PROSE = "Your reply had text before or after the JSON request."
 QUOTED = (
@@ -85,6 +94,7 @@ ESCAPES = (
 _MISTAKES = {
     MIXED: PROSE,
     MALFORMED: "It is not valid JSON.",
+    NATIVE: "Your reply used <invoke> tool markup, which is never run here.",
     BARE: 'Your reply had only a tool\'s args, without {"tool": ..., "args": ...} around them.',
 }
 
@@ -312,6 +322,8 @@ def _request(text: str) -> dict | None:
         for line in candidate.splitlines():
             if line.lstrip().startswith("```"):
                 in_example = not in_example
+            elif not in_example and not fenced and _NATIVE_MARKUP.match(line):
+                raise InvalidToolOutput(NATIVE)
             elif (
                 not in_example
                 and line.lstrip().startswith(("{", "["))
