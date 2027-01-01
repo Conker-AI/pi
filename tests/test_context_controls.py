@@ -108,8 +108,8 @@ def test_a_full_budget_stops_and_says_what_to_do(store):
     assert not provider.calls and store.get_session(sid)["status"] == "open"
 
 
-@pytest.mark.parametrize("reviewed", [False, True])
-def test_decisions_and_questions_follow_the_chat_that_continues(store, reviewed):
+@pytest.mark.parametrize("how", ["automatic", "manual", "reviewed"])
+def test_decisions_and_questions_follow_the_chat_that_continues(store, how):
     from pi.context import decisions
 
     sid = store.create_session()
@@ -121,7 +121,9 @@ def test_decisions_and_questions_follow_the_chat_that_continues(store, reviewed)
     decisions.change_state(
         store, sid, old["id"], decisions.State(state="withdrawn", expected_revision=3)
     )
-    if reviewed:
+    router = Router(local_provider=Provider(), local_model="test")
+    loop = Loop(store, router, fork_threshold_chars=100)
+    if how == "reviewed":
         c.save(store, sid, c.Update(expected_revision=0, policy=policy()))
         body = c.ReviewedFork(
             expected_revision=1,
@@ -130,9 +132,9 @@ def test_decisions_and_questions_follow_the_chat_that_continues(store, reviewed)
             request_id="fork-request-0002",
         )
         child = c.reviewed_fork(store, sid, body)["session_id"]
+    elif how == "manual":
+        child = loop.fork(sid)
     else:
-        router = Router(local_provider=Provider(), local_model="test")
-        loop = Loop(store, router, fork_threshold_chars=100)
         child = loop.run_turn(sid, "Next question")["session_id"]
     assert child != sid
     carried = decisions.load(store, child)

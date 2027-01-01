@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, cast
 from pi.agents import agent_calls
 from pi.calls import call_turns
 from pi.context import controls as context_controls
+from pi.context import decisions
 from pi.context import retrieval as context_retrieval
 from pi.conversation import hidden_records
 from pi.conversation import settings as session_settings
@@ -259,8 +260,11 @@ class History:
         summary = self._summarise(history, execution)
         parent = self.store.get_session(session_id) or {}
         self.store.close_session(session_id, "forked", summary=summary)
-        return self.store.create_session(
+        child = self.store.create_session(
             title=parent.get("title", ""),
             parent_id=session_id,
             summary=summary,
         )
+        with self.store._connect() as db:
+            decisions.carry(db, session_id, child)
+        return child
