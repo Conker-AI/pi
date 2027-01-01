@@ -8,7 +8,6 @@ from pi.conversation.store import Store
 from pi.core.context_policy import Budget
 from pi.models.providers import Completion
 from pi.models.routing import Router
-from pi.turns.failures import TurnFailed
 from pi.turns.loop import Loop
 
 
@@ -86,15 +85,61 @@ def test_boundary_revision_retrieval_and_budget(store):
     assert not provider.calls
 
 
-def test_no_silent_auto_fork_or_pin_loss(store):
+def test_long_chat_with_context_settings_answers_without_a_summary(store):
     sid = store.create_session()
-    c.save(store, sid, c.Update(expected_revision=0, policy=policy()))
+    pin = store.append_message(sid, "user", "Keep these exact words")
+    c.save(store, sid, c.Update(expected_revision=0, policy=policy({pin["id"]: "keep-exact"})))
     provider = Provider()
     loop = Loop(store, Router(local_provider=provider, local_model="test"), fork_threshold_chars=5)
-    with pytest.raises(TurnFailed):
-        loop.run_turn(sid, "Long question")
-    assert not provider.calls
+    result = loop.run_turn(sid, "Long question")
+    assert result["session_id"] == sid and len(provider.calls) == 1
+    assert "Keep these exact words" in str(provider.calls[0])
     assert store.get_session(sid)["status"] == "open"
+
+
+def test_a_full_budget_stops_and_says_what_to_do(store):
+    sid = store.create_session()
+    c.save(store, sid, c.Update(expected_revision=0, policy=policy(window=20)))
+    provider = Provider()
+    loop = Loop(store, Router(local_provider=provider, local_model="test"), fork_threshold_chars=5)
+    with pytest.raises(c.ContextError, match="Open Context to raise the budget"):
+        store.append_message(sid, "user", "word " * 200)
+        loop.run_turn(sid, "Question")
+    assert not provider.calls and store.get_session(sid)["status"] == "open"
+
+
+@pytest.mark.parametrize("how", ["automatic", "manual", "reviewed"])
+def test_decisions_and_questions_follow_the_chat_that_continues(store, how):
+    from pi.context import decisions
+
+    sid = store.create_session()
+    last = store.append_message(sid, "user", "x" * 200)
+    kinds = [("decision", "Budget is 2000"), ("decision", "Old idea"), ("thread", "Which city?")]
+    for revision, (kind, text) in enumerate(kinds):
+        decisions.add(store, sid, decisions.Add(kind=kind, text=text, expected_revision=revision))
+    old = next(i for i in decisions.load(store, sid)["items"] if i["text"] == "Old idea")
+    decisions.change_state(
+        store, sid, old["id"], decisions.State(state="withdrawn", expected_revision=3)
+    )
+    router = Router(local_provider=Provider(), local_model="test")
+    loop = Loop(store, router, fork_threshold_chars=100)
+    if how == "reviewed":
+        c.save(store, sid, c.Update(expected_revision=0, policy=policy()))
+        body = c.ReviewedFork(
+            expected_revision=1,
+            expected_last_message_id=last["id"],
+            summary="Short",
+            request_id="fork-request-0002",
+        )
+        child = c.reviewed_fork(store, sid, body)["session_id"]
+    elif how == "manual":
+        child = loop.fork(sid)
+    else:
+        child = loop.run_turn(sid, "Next question")["session_id"]
+    assert child != sid
+    carried = decisions.load(store, child)
+    assert [item["text"] for item in carried["items"]] == ["Budget is 2000", "Which city?"]
+    assert carried["revision"] == 1
 
 
 def test_forgetting_scrubs_policy_and_snapshot(store):

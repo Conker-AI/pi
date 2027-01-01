@@ -12,6 +12,7 @@ import re
 import time
 import uuid
 
+from pi.context import decisions
 from pi.context import retrieval as context_retrieval
 from pi.conversation import settings as session_settings
 from pi.conversation.submission_schema import SCHEMA  # noqa: F401  (callers read it here)
@@ -422,6 +423,7 @@ def bind(store, request_id, *, fork_summary=None):
                 (child, session_id, parent["title"], now, fork_summary),
             )
             session_settings.copy_parent_settings(db, session_id, child)
+            decisions.carry(db, session_id, child)
             session_id = child
         turn_id = "trn_" + uuid.uuid4().hex[:16]
         db.execute(

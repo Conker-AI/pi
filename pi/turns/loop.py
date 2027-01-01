@@ -180,7 +180,13 @@ class Loop(Attempts):
                 self.store, session_id, identity, adapters, turn_control.guard
             )
             history = self._history(session_id, execution=execution, request_id=identity)
-            outgrown = history_size(history) + len(user_text) > self.fork_threshold_chars
+            # Saved context settings carry the owner's own budget, which `_history` already
+            # checked: that chat keeps going until the budget is full, never summarized unasked.
+            policy = context_controls.load(self.store, session_id, request_id=identity)["policy"]
+            outgrown = (
+                policy is None
+                and history_size(history) + len(user_text) > self.fork_threshold_chars
+            )
             if outgrown and execution.get("replyToMessageId"):
                 raise TurnFailed(
                     "Review a fork before replying; the selected target cannot be silently summarized."
@@ -192,14 +198,6 @@ class Loop(Attempts):
             if outgrown and execution["privacy"]["harnessDisabled"]:
                 raise TurnFailed(
                     "No harness excludes automatic summarization; use a reviewed fork."
-                )
-            if (
-                outgrown
-                and context_controls.load(self.store, session_id, request_id=identity)["policy"]
-                is not None
-            ):
-                raise TurnFailed(
-                    "Review context before forking; explicit pins and instructions remain intact."
                 )
             if outgrown and task_id:
                 raise submissions.SubmissionError(

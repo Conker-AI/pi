@@ -218,7 +218,7 @@ def test_fixed_pin_budget_failure_does_not_call_helper(store):
     candidate = store.append_message(sid, "assistant", "Optional")
     policy(store, sid, {pin["id"]: "keep-exact", candidate["id"]: "retrieve"}, window=50)
     provider = Provider([candidate["id"]])
-    with pytest.raises(c.ContextError, match="not dropped"):
+    with pytest.raises(c.ContextError, match="Nothing was dropped"):
         loop(store, provider).run_turn(sid, "Query")
     assert not provider.calls
 
@@ -295,7 +295,7 @@ def test_selected_history_budget_failure_does_not_dispatch_answer(store):
     candidate = store.append_message(sid, "user", "Relevant " * 50)
     policy(store, sid, {candidate["id"]: "retrieve"}, window=50)
     provider = Provider([candidate["id"]])
-    with pytest.raises(c.ContextError, match="not dropped"):
+    with pytest.raises(c.ContextError, match="Nothing was dropped"):
         loop(store, provider).run_turn(sid, "Query", request_id="retrieval_budget_001")
     # No-memory and no-harness are independent: helper ran, but answer budget failed.
     assert [call[0] for call in provider.calls] == ["selector"]

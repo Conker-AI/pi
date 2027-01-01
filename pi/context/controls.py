@@ -185,7 +185,8 @@ def check_budget(policy, messages):
     if count > value.budget.contextWindowTokens:
         raise ContextError(
             "budget_overflow",
-            "Estimated context exceeds the window; exact pins and instructions were not dropped.",
+            "This chat no longer fits its context budget. Nothing was dropped. Open Context to "
+            "raise the budget, fold older messages into the summary, or continue in a new chat.",
         )
 
 
@@ -272,6 +273,7 @@ def cancelled_input_ids(store, rows):
 
 
 def reviewed_fork(store, identity, body: ReviewedFork):
+    from pi.context import decisions
     from pi.conversation import settings as session_settings
 
     body = ReviewedFork.model_validate(body.model_dump())
@@ -352,6 +354,7 @@ def reviewed_fork(store, identity, body: ReviewedFork):
             (child, identity, parent["title"], now, body.summary),
         )
         session_settings.copy_parent_settings(db, identity, child, privacy)
+        decisions.carry(db, identity, child)
         carried = policy.model_copy(update={"messagePolicies": {key: "keep-exact" for key in pins}})
         db.execute(
             "INSERT INTO context_policies VALUES (?,1,?)", (child, carried.model_dump_json())
