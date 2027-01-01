@@ -314,3 +314,29 @@ def test_a_follow_up_is_judged_with_the_chat_it_continues(tmp_path):
     assert [row["content"][:10] for row in sent["recent"]][-1] == "answer 3"
     assert len(sent["recent"]) == recent.MESSAGES
     assert max(len(row["content"]) for row in sent["recent"]) == recent.CHARACTERS
+
+
+def test_the_route_asks_the_running_loop_whether_the_chat_can_search(tmp_path):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from pi.api.routes import auto_settings as route
+
+    offered = []
+    with closing(Store(tmp_path / "pi.db")) as store:
+        configured(store)
+        session = store.create_session()
+        state = SimpleNamespace(
+            store=store,
+            router=SimpleNamespace(adapters=lambda: {"one": Adapter(json.dumps(VALID))}),
+            loop=SimpleNamespace(_available_tools=lambda execution: offered),
+        )
+        app = FastAPI()
+        app.include_router(route.router(lambda: state, lambda: None))
+        body = {"text": "Best laptop under $1000?", "session_id": session}
+        client = TestClient(app)
+        assert client.post("/models/auto-settings", json=body).json()["research"] == "off"
+        offered.append(SimpleNamespace(id="research.web"))
+        assert client.post("/models/auto-settings", json=body).json()["research"] == "web"
