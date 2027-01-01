@@ -13,7 +13,7 @@ from pi.conversation import visibility
 from pi.core.errors import ServiceError
 from pi.core.models import Strict, references
 
-MAX_SKILLS = 3
+MAX_SKILLS = 20
 SKILL_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
@@ -44,8 +44,8 @@ class AgentInput(Strict):
         default_factory=dict, max_length=1000
     )
     memory: MemorySelection
-    # Skills this agent always carries, by reference (the registry's skill ids). Loaded as the
-    # per-message picker loads them, at the start of each turn; a skill never grants a tool.
+    # Skills this agent may open when a task calls for one, by reference (the registry's skill
+    # ids, see pi.turns.open_skill); a skill never grants a tool.
     # Left out of stored and shown configurations while empty, so an agent without skills reads
     # and compares exactly as before this field existed (queued messages, a rolled-back Pi).
     skillIds: list[str] = Field(
@@ -287,17 +287,11 @@ def _unique_name(db, configuration, identity=None):
 
 
 def _skills_exist(db, configuration):
-    """Every attached skill is in the registry now (a later removal is handled at turn start)."""
-    from pi.agents import skills
-
-    sizes = {row[0]: row[1] for row in db.execute("SELECT id,length(markdown) FROM skills")}
-    missing = [value for value in configuration.skillIds if value not in sizes]
+    """Every allowed skill is in the registry now (one removed later is simply not offered)."""
+    known = {row[0] for row in db.execute("SELECT id FROM skills")}
+    missing = [value for value in configuration.skillIds if value not in known]
     if missing:
         raise AgentError("unknown_skill", f"Skill {missing[0]} is not in the registry.", 422)
-    if sum(sizes[value] for value in configuration.skillIds) > skills.MAX_COMBINED:
-        raise AgentError(
-            "skills_limit", "The attached skills exceed 64000 combined characters.", 422
-        )
 
 
 def create(store, configuration: AgentInput, *, then=None):

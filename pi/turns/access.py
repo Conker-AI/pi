@@ -70,6 +70,7 @@ native_recall = "conker.recall"
 native_create_agent = "conker.create_agent"
 native_create_team = "conker.create_team"
 native_run_agent = "conker.run_agent"
+native_open_skill = "conker.open_skill"
 # Conker's own tools whose result can carry text the owner did not write (recalled memories,
 # another agent's reply). Pi sets `outside` on each result; anything but False counts as outside.
 reported_outside = {"conker.recall", "conker.run_agent"}
@@ -338,6 +339,9 @@ def decide(loop, tool, args, *, execution, session_id, turn_id, native, delegate
     nothing Pi decides would be honoured; Conker's own tools are always Pi's to decide)."""
     if tool.id == native_ask:
         # Asking him is the safe path: it changes nothing and his answer comes back as his words.
+        return "run", "tool_default", REASONS["tool_default"]
+    if tool.id == native_open_skill:
+        # Reads the owner's own text, only from the skills he allowed this agent; changes nothing.
         return "run", "tool_default", REASONS["tool_default"]
     if tool.id == native_draft:
         # A draft only puts a card in his Inbox; nothing exists until he publishes it, so there is

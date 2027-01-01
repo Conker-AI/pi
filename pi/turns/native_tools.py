@@ -30,7 +30,7 @@ from pi.agents.profiles import AgentError
 from pi.context import open_loops
 from pi.conversation import settings as session_settings
 from pi.schedule import agent_jobs
-from pi.turns import access, promises, recall
+from pi.turns import access, open_skill, promises, recall
 
 SCHEDULE = "conker.schedule"
 DRAFT_TOOL = "conker.draft_tool"
@@ -225,7 +225,7 @@ CATALOG = (
         "auto",
     ),
 )
-IDS = {tool.id for tool in CATALOG}
+IDS = {tool.id for tool in CATALOG} | {open_skill.OPEN_SKILL}
 
 
 def catalog(execution) -> list[Tool]:
@@ -299,7 +299,7 @@ def offered(loop, execution, session_id, turn_id) -> list[Tool]:
         if not refused(
             loop.store, tool.id, session_id=session_id, turn_id=turn_id, execution=execution
         )
-    ]
+    ] + open_skill.offered(loop.store, execution)
     # The model has no clock: the promise tool says today, the owner's day, for its due date.
     return [promises.dated(loop.store, t) if t.id == promises.PROMISE else t for t in tools]
 
@@ -411,9 +411,9 @@ def _filed(request, tool_id) -> ToolResult:
 
 
 def call(loop, tool_id, args, *, session_id, turn_id, execution, run=False) -> ToolResult:
-    """Validate the arguments and file one change request, made real at once when `run` (his
-    access layers allow it). A bad argument, or a tool this turn may not use, is an answer, not a
-    failure."""
+    """File one change request, done at once when `run`. A bad argument is an answer, no failure."""
+    if tool_id == open_skill.OPEN_SKILL:
+        return open_skill.call(loop.store, args, execution=execution)
     if tool_id == RUN_AGENT:
         why = refused(
             loop.store, tool_id, session_id=session_id, turn_id=turn_id, execution=execution

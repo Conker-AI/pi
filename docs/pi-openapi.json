@@ -25968,7 +25968,7 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 3,
+            "maxItems": 20,
             "title": "Skillids"
           }
         },
