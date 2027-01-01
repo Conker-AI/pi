@@ -268,6 +268,37 @@ def snapshot(db, session_id) -> dict | None:
     return result or None
 
 
+def carry(db, parent, child):
+    """Copy what still holds into the chat that continues this one, in the fork's transaction.
+
+    The summary may drop a decision, so they go over word for word. Citations stay behind: they
+    name messages the new chat does not have."""
+    rows = db.execute(
+        "SELECT kind,text,author,created_at,updated_at FROM context_items WHERE session_id=? AND "
+        "(kind='decision' AND state='active' OR kind='thread' AND state='open') "
+        "ORDER BY created_at",
+        (parent,),
+    ).fetchall()
+    for row in rows:
+        prefix, state = ("dec_", "active") if row["kind"] == "decision" else ("thr_", "open")
+        db.execute(
+            f"INSERT INTO context_items({','.join(FIELDS)},session_id) "
+            "VALUES(?,?,?,?,'[]',?,NULL,?,?,?)",
+            (
+                prefix + uuid.uuid4().hex[:16],
+                row["kind"],
+                row["text"],
+                row["author"],
+                state,
+                row["created_at"],
+                row["updated_at"],
+                child,
+            ),
+        )
+    if rows:
+        db.execute("INSERT INTO context_item_revisions VALUES (?,1)", (child,))
+
+
 def messages(execution) -> list[Message]:
     """Generate system messages for context items."""
     context_items = execution.get("contextItems")

@@ -178,7 +178,10 @@ class Store:
             (session_id, parent_id, title, time.time(), summary),
         )
         if parent_id is not None:
+            from pi.context import decisions
+
             session_settings.copy_parent_settings(db, parent_id, session_id)
+            decisions.carry(db, parent_id, session_id)
         if initial_settings is not None:
             db.execute(
                 "INSERT INTO session_settings VALUES (?,?,?)",
