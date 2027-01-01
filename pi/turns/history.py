@@ -15,7 +15,7 @@ from pi.memory import store as memory_store
 from pi.models.providers import Message, ProviderUnavailable
 from pi.models.routing import TurnContext
 from pi.turns import context as turn_context
-from pi.turns import history_window, prompt_prefix, recall
+from pi.turns import history_window, open_skill, prompt_prefix, recall
 from pi.turns import steering as turn_steering
 from pi.turns.failures import TurnFailed
 
@@ -165,6 +165,7 @@ class History:
         )
         # Saved searches are re-checked against hidden chats; one reading serves them all.
         reading = hidden_records.Reading()
+        this_turn = open_skill.opened_in(self.store, turn_id)
         for row in selected_history:
             if row["id"] == reply_to:
                 messages.append(
@@ -181,6 +182,10 @@ class History:
             text = agent_calls.expand(self.store, row["role"], text)
             text = recall.expand(self.store, row["role"], text, reading=reading, agents=readers)
             text = window.text(row, text)
+            # After the window: a skill has its own size limit and is never cut.
+            text = open_skill.expand(
+                self.store, row["role"], text, execution=execution, current=row["id"] in this_turn
+            )
             messages.append(Message(row["role"], text))
             if row["id"] in attached_ids:
                 try:

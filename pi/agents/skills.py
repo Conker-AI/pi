@@ -196,70 +196,32 @@ def validate_ids(identities):
         _error("invalid_skills", "Select each skill only once.")
 
 
-def _scoped_out(execution):
+def scoped_out(execution):
     """Skills ride on ordinary conversations only, not calls or team roles."""
-    return bool(execution.get("callExecution") or execution["kind"] == "team-role")
-
-
-def _combined(selected):
-    if sum(len(value["markdown"]) for value in selected) > MAX_COMBINED:
-        _error("skills_limit", "Selected skills exceed 64000 combined characters.")
-
-
-def agent_snapshot(db, execution):
-    """The skills the agent carries, frozen with the turn (marked source "agent"), and the ones
-    left out with the reason (removed, turned off, or no longer fitting the combined limit).
-
-    Only ordinary conversations load them, and not in no-harness mode. Leaving one out never
-    fails the turn: this runs wherever a chat's settings are read, so a refusal here would break
-    forks and the queue too. The turn's snapshot records `skillsSkipped` instead."""
-    identities = execution["configuration"].get("skillIds", [])
-    if not identities or execution["privacy"]["harnessDisabled"] or _scoped_out(execution):
-        return [], []
-    selected, skipped, size = [], [], 0
-    for identity in identities:
-        row = db.execute("SELECT * FROM skills WHERE id=?", (identity,)).fetchone()
-        if row is None:
-            skipped.append({"id": identity, "reason": "removed"})
-        elif not row["enabled"]:
-            skipped.append({"id": identity, "reason": "turned off"})
-        elif size + len(row["markdown"]) > MAX_COMBINED:
-            skipped.append({"id": identity, "reason": "over the combined limit"})
-        else:
-            size += len(row["markdown"])
-            selected.append({**_view(row, detail=True), "source": "agent"})
-    return selected, skipped
+    return bool(execution.get("callExecution") or execution.get("kind") == "team-role")
 
 
 def snapshot(db, identities, execution):
-    """The agent's skills, then the ones the owner picked for this message, and the agent's ones
-    left out for the turn limit.
-
-    One limit per turn across both lists (`MAX_SKILLS`): the owner's picks always load (a pick
-    the agent already carries counts once), and the agent's own fill what is left, in order."""
+    """The skills the owner picked for this message, loaded whole and frozen with it. What an
+    agent may use on its own it opens itself (`pi.turns.open_skill`)."""
     validate_ids(identities)
     if identities and execution["privacy"]["harnessDisabled"]:
         _error("skills_no_harness", "No-harness mode excludes skill instructions.")
-    if identities and _scoped_out(execution):
+    if identities and scoped_out(execution):
         _error("skills_scope", "Select skills on ordinary conversations.")
-    carried = [value for value in execution.get("skills", []) if value.get("source") == "agent"]
-    automatic = [value for value in carried if value["id"] not in identities]
-    over = automatic[agents.MAX_SKILLS - len(identities) :]
-    selected = [value for value in carried if value not in over]
+    selected = []
     for identity in identities:
         row = _row(db, identity)
         if not row["enabled"]:
             _error("skill_disabled", "Enable the selected skill before using it.")
-        if identity not in {value["id"] for value in carried}:
-            selected.append(_view(row, detail=True))
-    _combined(selected)
-    skipped = [
-        {"id": value["id"], "reason": "over the limit of three skills per turn"} for value in over
-    ]
-    return selected, skipped
+        selected.append(_view(row, detail=True))
+    if sum(len(value["markdown"]) for value in selected) > MAX_COMBINED:
+        _error("skills_limit", "Selected skills exceed 64000 combined characters.")
+    return selected
 
 
 def messages(execution):
+    # Source "agent" is in turns saved while an agent's skills were always loaded.
     return [
         Message(
             "system",
