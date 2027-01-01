@@ -20,10 +20,15 @@ Rules:
   itself. When the answer role offers two or more models, the reply may also carry `answerModelId`,
   the one it chose from that list (with `reasons.model`); an id that is not on offer is dropped. `modelId`
   stays the routing model that made the proposal, not the model to answer with.
-- The request reads only the typed draft. It saves nothing and grants nothing; privacy, model
+- The request reads the typed draft and, with a `session_id`, the chat's last 6 messages (1,000
+  characters each; excluded, redacted and forgotten messages are left out). It saves nothing and grants nothing; privacy, model
   eligibility, budgets and ToolGate apply when the message is sent.
-- Three settings plus one reason each (at most 160 characters), and optionally a fourth, `effort` (light, medium, high or max) with `reasons.effort`; a reply without effort is still valid and carries none, and an effort without its reason (or the reverse) fails closed. Unknown keys, unknown values,
+- Three settings plus one reason each , and optionally a fourth, `effort` (light, medium, high or max) with `reasons.effort`; a reply without effort is still valid and carries none, and an effort without its reason (or the reverse) fails closed. Unknown keys, unknown values,
   non-boolean `think` or missing reasons fail closed with 503; the owner chooses the settings.
+- Nothing that cannot run: `think` comes back false while no thinking model is turned on, and
+  `research` comes back `off` while the chat's agent cannot use `research.web`, each with that as its
+  reason. Otherwise Pi would refuse the message itself.
+- A code fence or text around the JSON is ignored, and a reason over 160 characters is cut.
 - No helpers, no proposal: a chat (or a new-chat draft) with harness processing disabled gets 409,
   and no model is called. An unknown or forgotten conversation gets 404; no model catalogue gets 503.
 - The browser may call it with a signed-in session and no fresh password proof, like starting a turn.

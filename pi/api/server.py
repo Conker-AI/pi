@@ -264,11 +264,7 @@ app.include_router(
 app.include_router(model_roles_api.router(lambda: app.state.store, require_owner))
 app.include_router(inference_api.router(lambda: app.state, require_owner))
 app.include_router(model_profiles_api.router(lambda: app.state.store, require_admin))
-app.include_router(
-    auto_settings_api.router(
-        lambda: app.state.store, lambda: app.state.router.adapters(), require_key
-    )
-)
+app.include_router(auto_settings_api.router(lambda: app.state, require_key))
 app.include_router(
     summary_draft_api.router(
         lambda: app.state.store, lambda: app.state.router.adapters(), require_owner

@@ -24,8 +24,12 @@ VALID = {
 }
 
 
-def configured(store, routing_enabled=True):
+def configured(store, routing_enabled=True, thinking_enabled=True):
     value = config()
+    value["roleSettings"]["roles"]["thinking"] = {
+        **value["roleSettings"]["roles"]["answer"],
+        "enabled": thinking_enabled,
+    }
     value["roleSettings"]["roles"]["routing"] = {
         **value["roleSettings"]["roles"]["answer"],
         "enabled": routing_enabled,
@@ -66,7 +70,6 @@ def test_proposal_returns_the_typed_settings_with_reasons(tmp_path):
         json.dumps({**VALID, "think": "yes"}),
         json.dumps({**VALID, "reasons": {"complexity": "x", "think": "y"}}),
         json.dumps({**VALID, "reasons": {**VALID["reasons"], "research": " "}}),
-        json.dumps({**VALID, "reasons": {**VALID["reasons"], "think": "x" * 161}}),
     ],
 )
 def test_anything_malformed_fails_closed(tmp_path, reply):
@@ -251,3 +254,89 @@ def test_the_routing_model_is_told_the_mode(tmp_path):
     assert [m["id"] for m in sent["models"]] == ["a", "b"]
     with pytest.raises(ValueError):
         auto_settings.Request(text="x", mode="reckless")
+
+
+def test_a_code_fence_and_a_long_reason_do_not_lose_the_choice(tmp_path):
+    reply = {**VALID, "reasons": {**VALID["reasons"], "think": "x" * 300}}
+    with closing(Store(tmp_path / "pi.db")) as store:
+        configured(store)
+        result = propose(store, Adapter(f"```json\n{json.dumps(reply)}\n```"))
+    assert result["think"] is True and len(result["reasons"]["think"]) == 160
+
+
+def test_a_chosen_model_always_carries_a_reason(tmp_path):
+    with closing(Store(tmp_path / "pi.db")) as store:
+        configured(store)
+        result = propose(store, Adapter(json.dumps({**VALID, "model": "b"})))
+    assert result["answerModelId"] == "b" and result["reasons"]["model"]
+
+
+def test_thinking_is_not_proposed_while_no_thinking_model_is_on(tmp_path):
+    with closing(Store(tmp_path / "pi.db")) as store:
+        configured(store, thinking_enabled=False)
+        result = propose(store, Adapter(json.dumps(VALID)))
+    assert result["think"] is False and "thinking model" in result["reasons"]["think"]
+
+
+@pytest.mark.parametrize("ready, research", [(True, "web"), (False, "off")])
+def test_search_is_proposed_only_when_it_can_run(tmp_path, ready, research):
+    with closing(Store(tmp_path / "pi.db")) as store:
+        configured(store)
+        result = auto_settings.propose(
+            store,
+            {"one": Adapter(json.dumps(VALID))},
+            auto_settings.Request(text="Best laptop under $1000?"),
+            source_privacy=session_settings.source_privacy,
+            web_ready=lambda session_id: ready,
+        )
+    assert result["research"] == research
+
+
+def test_a_follow_up_is_judged_with_the_chat_it_continues(tmp_path):
+    from pi.conversation import recent
+
+    seen = Recording(json.dumps(VALID))
+    with closing(Store(tmp_path / "pi.db")) as store:
+        configured(store)
+        session = store.create_session()
+        for number in range(4):
+            store.append_message(session, "user", f"question {number} " + "x" * 2000)
+            store.append_message(session, "assistant", f"answer {number}")
+        auto_settings.propose(
+            store,
+            {"one": seen},
+            auto_settings.Request(text="And the cheaper one?", session_id=session),
+            source_privacy=session_settings.source_privacy,
+            recent=lambda sid: recent.messages(store, sid),
+        )
+    sent = json.loads(seen.messages[0][1].content)
+    assert sent["message"] == "And the cheaper one?"
+    assert [row["content"][:10] for row in sent["recent"]][-1] == "answer 3"
+    assert len(sent["recent"]) == recent.MESSAGES
+    assert max(len(row["content"]) for row in sent["recent"]) == recent.CHARACTERS
+
+
+def test_the_route_asks_the_running_loop_whether_the_chat_can_search(tmp_path):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from pi.api.routes import auto_settings as route
+
+    offered = []
+    with closing(Store(tmp_path / "pi.db")) as store:
+        configured(store)
+        session = store.create_session()
+        state = SimpleNamespace(
+            store=store,
+            router=SimpleNamespace(adapters=lambda: {"one": Adapter(json.dumps(VALID))}),
+            loop=SimpleNamespace(_available_tools=lambda execution: offered),
+        )
+        app = FastAPI()
+        app.include_router(route.router(lambda: state, lambda: None))
+        body = {"text": "Best laptop under $1000?", "session_id": session}
+        client = TestClient(app)
+        assert client.post("/models/auto-settings", json=body).json()["research"] == "off"
+        offered.append(SimpleNamespace(id="research.web"))
+        assert client.post("/models/auto-settings", json=body).json()["research"] == "web"
