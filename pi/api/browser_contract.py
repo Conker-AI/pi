@@ -218,8 +218,7 @@ OWNER_ROUTES = {
         # Read-only: open notices that answers used a memory he since changed (R-U3). Ids, counts
         # and chat titles in visible chats only.
         r"/memory/recall-notices",
-        # Read-only: promises across visible chats (R-M7). Writes stay recovery-key only until
-        # the dashboard has a screen for them.
+        # Promises across visible chats (R-M7).
         r"/open-loops",
         # The owner's prompt templates, starters included (R-F8).
         r"/prompts/templates",
@@ -264,6 +263,10 @@ OWNER_ROUTES = {
         # cap is off, so the signed-in session is enough (turning the cap off asks for the password).
         r"/team-runs/from-team/team_[0-9a-f]{32}",
         r"/team-runs/teamrun_[0-9a-f]{32}/(?:steps|reconcile|finish)",
+        # File one promise, or mark it done, dropped or open again. Nothing runs, and every state
+        # can be set back.
+        r"/open-loops",
+        r"/open-loops/loop_[0-9a-f]{32}/state",
         r"/artifacts/from-message",
         r"/artifacts/artifact_[0-9a-f]{32}/(?:versions|restore|archive)",
         r"/jobs/job_[0-9a-f]{32}/(?:state|run)",
