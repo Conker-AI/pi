@@ -23,7 +23,8 @@ or opening one again past that is 409 `too_many`. A due date must be a real date
   `expected_revision` it applies to whatever is current; with it, a stale one is 409
   `revision_conflict`. Setting the state it already has changes nothing.
 
-The two writes take the recovery key for now; the browser gets them with the dashboard screen.
+All three take the owner credential, so the signed-in dashboard can add a promise and mark it;
+every state can be set back, so none asks for the password.
 
 Why a table of its own and not a kind of the chat's context items ([decisions](decisions.md)):
 a loop must survive its chat going `forked` (the automatic rollover) or `closed`, be listed

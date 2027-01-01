@@ -257,9 +257,15 @@ def test_routes_names_models_and_keys(store, client):
     assert page.status_code == 200 and ids(page.json()) == [loop_id]
     owner = {"X-Pi-Owner-Key": OWNER}
     assert client.get("/open-loops", headers=owner).status_code == 200
-    # Writes stay with the recovery key until the dashboard has a screen for them.
-    refused = client.post(f"/open-loops/{loop_id}/state", json={"state": "done"}, headers=owner)
-    assert refused.status_code == 403
+    # The signed-in dashboard adds a promise and marks it; nobody else does.
+    mine = {"session_id": session, "text": "Send the form"}
+    assert client.post("/open-loops", json=mine).status_code == 401
+    filed = client.post("/open-loops", json=mine, headers=owner)
+    assert filed.status_code == 200
+    marked = client.post(
+        f"/open-loops/{filed.json()['loop']['id']}/state", json={"state": "dropped"}, headers=owner
+    )
+    assert marked.status_code == 200 and marked.json()["loop"]["state"] == "dropped"
     assert client.get("/open-loops").status_code == 401
     done = client.post(f"/open-loops/{loop_id}/state", json={"state": "done"}, headers=ADMIN)
     assert done.status_code == 200 and done.json()["loop"]["state"] == "done"
@@ -267,7 +273,10 @@ def test_routes_names_models_and_keys(store, client):
         assert client.get("/open-loops?" + query, headers=ADMIN).status_code == 422
     extra = {"session_id": session, "text": "x", "extra": 1}
     assert client.post("/open-loops", json=extra, headers=ADMIN).status_code == 422
-    assert owner_allowed("GET", "/open-loops") and not owner_allowed("POST", "/open-loops")
+    assert owner_allowed("GET", "/open-loops") and owner_allowed("POST", "/open-loops")
+    assert owner_allowed("POST", f"/open-loops/{loop_id}/state")
+    assert not owner_allowed("POST", "/open-loops/loop_1/state")
+    assert not owner_allowed("DELETE", f"/open-loops/{loop_id}")
     schema = client.get("/openapi.json").json()["paths"]
     for path, method, model in (
         ("/open-loops", "get", "LoopPage"),
