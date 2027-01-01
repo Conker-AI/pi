@@ -18,7 +18,7 @@ from pi.actions.toolgate import (
 from pi.conversation import settings as session_settings
 from pi.models.providers import ProviderUnavailable, shown_text
 from pi.models.routing import TurnContext, history_size
-from pi.turns import access, native_tools, tool_drafting
+from pi.turns import access, native_tools, open_skill, tool_drafting
 from pi.turns import action_identities as actions
 from pi.turns import control as turn_control
 from pi.turns import steering as turn_steering
@@ -129,9 +129,13 @@ class Attempts(ModelCalls, History, Replies):
             # Act, then think again, up to a ceiling. Every action goes through
             # ToolGate; Pi runs nothing itself.
             with self.store._connect() as db:
-                used = db.execute(
-                    "SELECT COUNT(*) FROM tool_actions WHERE turn_id=?", (turn_id,)
-                ).fetchone()[0]
+                total, opens = db.execute(
+                    "SELECT COUNT(*), COUNT(CASE WHEN tool_id=? THEN 1 END) FROM tool_actions "
+                    "WHERE turn_id=?",
+                    (open_skill.OPEN_SKILL, turn_id),
+                ).fetchone()
+            # Reading a few skills first leaves the turn its full number of actions.
+            used = total - min(opens, open_skill.MAX_FREE)
             limit = self.max_tool_steps
             if execution.get("researchMode") == "web":
                 limit = 1
@@ -141,7 +145,7 @@ class Attempts(ModelCalls, History, Replies):
                     limit,
                     cast("dict[str, Any]", research.plan(self.store, turn_id))["search_limit"],
                 )
-            for step in range(max(0, limit - used)):
+            while used < limit:
                 route, completion, call = self._requested(
                     route, completion, history, ctx, execution, allowed, available
                 )
@@ -310,11 +314,15 @@ class Attempts(ModelCalls, History, Replies):
                     # Written before the next model call, which can fail.
                     self.store.mark_acted(turn_id)
                     acted = True
+                if call.tool_id == open_skill.OPEN_SKILL and opens < open_skill.MAX_FREE:
+                    opens += 1
+                else:
+                    used += 1
                 history = self._history(
                     session_id,
-                    tools=[] if used + step + 1 >= limit else available,
+                    tools=[] if used >= limit else available,
                     turn_id=turn_id,
-                    reply_only=used + step + 1 >= limit,
+                    reply_only=used >= limit,
                 )
                 route, completion, skipped = self._call(history, ctx, execution)
             research.validate_narration(execution, completion.text)

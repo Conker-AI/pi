@@ -6,7 +6,7 @@ from contextlib import closing
 import pytest
 from test_loop import Recorder, loop_with
 from test_skills import imported
-from test_tool_turns import FakeGate, build
+from test_tool_turns import CALL, FakeGate, build
 
 from pi.actions.toolgate import Tool
 from pi.agents import profiles as agents
@@ -14,7 +14,8 @@ from pi.agents import skills
 from pi.conversation import settings as session_settings
 from pi.conversation import submissions
 from pi.conversation.store import Store
-from pi.turns import access, native_tools, open_skill
+from pi.turns import access, native_tools, open_skill, queue
+from pi.turns.failures import TurnFailed
 
 
 @pytest.fixture
@@ -96,7 +97,7 @@ def test_an_agent_opens_only_the_skills_allowed_to_it_and_the_companion_any(stor
     refused = opened(store, mine, "tone")
     assert not refused.ok and "Be brief." not in json.dumps(refused.result)
     assert not opened(store, bare, "review").ok
-    assert opened(store, companion, "tone").result["instructions"].endswith("Be brief.\n")
+    assert opened(store, companion, "tone").ok
 
 
 def test_opening_a_skill_never_asks_even_in_ask_me_or_after_outside_content(store):
@@ -228,3 +229,71 @@ def test_an_agent_conker_files_carries_no_skills(store):
     with pytest.raises(ValueError):
         agent_requests._checked("agent", configuration(["review"]).model_dump())
     assert agent_requests._checked("agent", configuration().model_dump()).skillIds == []
+
+
+OPEN = json.dumps({"tool": open_skill.OPEN_SKILL, "args": {"skill": "review"}})
+
+
+def sent(messages):
+    return "\n".join(message.content for message in messages)
+
+
+def test_opening_skills_leaves_the_turn_its_full_number_of_actions(store):
+    imported(store)
+    gate = FakeGate()
+    loop, _ = build(store, [OPEN, *[CALL] * 4, "Done."], gate)
+    result = loop.run_turn(store.create_session(), "go", request_id="full_steps_request")
+    assert result["message"]["content"] == "Done."
+    assert len(gate.invocations) == loop.max_tool_steps == 4
+
+
+def test_a_model_that_only_opens_skills_still_stops(store):
+    imported(store)
+    loop, provider = build(store, [OPEN] * 20, FakeGate())
+    with pytest.raises(TurnFailed):
+        loop.run_turn(store.create_session(), "go", request_id="endless_open_request")
+    assert len(provider.sent) <= open_skill.MAX_FREE + loop.max_tool_steps + 2
+
+
+def test_a_long_skill_is_whole_in_its_turn_and_never_fills_the_chat(store):
+    imported(store, body="\u5b57" * 31000)
+    sid = store.create_session()
+    loop, provider = build(store, [OPEN, "Done.", "Second."], FakeGate())
+    loop.run_turn(sid, "First words", request_id="long_skill_request_1")
+    assert sent(provider.sent[1]).count("\u5b57") == 31000
+    assert "\u5b57" not in "".join(str(row["content"]) for row in store.messages(sid))
+    result = loop.run_turn(sid, "thanks", request_id="long_skill_request_2")
+    assert result["session_id"] == sid and result["forked_from"] is None
+    later = sent(provider.sent[2])
+    assert "\u5b57" not in later and open_skill.CLOSED in later
+
+
+def test_an_opened_skill_he_turns_off_is_gone_even_within_the_turn(store):
+    imported(store, body="Secret checklist.")
+    sid = store.create_session()
+    execution = session_settings.execution(store, sid)
+    record = json.dumps(
+        {"tool": open_skill.OPEN_SKILL, "result": opened(store, sid, "review").result}
+    )
+    assert "Secret checklist." not in record
+
+    def seen(execution=execution, current=True):
+        return open_skill.expand(store, "tool", record, execution=execution, current=current)
+
+    assert "Secret checklist." in seen() and "Secret checklist." not in seen(current=False)
+    bare = chat_with(store, agents.create(store, configuration(name="Bare")))
+    assert "Secret checklist." not in seen(session_settings.execution(store, bare))
+    skills.set_state(store, "review", skills.State(expected_revision=1, enabled=False))
+    assert "Secret checklist." not in seen()
+
+
+def test_a_message_queued_before_skills_were_opened_when_needed_still_runs(store):
+    skill = imported(store)
+    sid = chat_with(store, agents.create(store, configuration(["review"])))
+    queue.enqueue(store, sid, queue.Enqueue(request_id="queued_before_upgrade", text="hi"))
+    with store._connect() as db:
+        snapshot = json.loads(db.execute("SELECT snapshot FROM queued_turns").fetchone()[0])
+        snapshot["execution"]["skills"] = [{**skill, "source": "agent"}]
+        db.execute("UPDATE queued_turns SET snapshot=?", (queue._encode(snapshot),))
+        db.commit()
+    assert not queue.read(store, sid)["paused"]

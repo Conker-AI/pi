@@ -153,8 +153,17 @@ def _pause(db, sid, reason):
     )
 
 
+def _without_carried_skills(snapshot):
+    """A message queued while an agent's own skills were copied into its settings holds that copy;
+    they are opened when needed now (`pi.turns.open_skill`), so it is no change of his."""
+    value = json.loads(snapshot)
+    for key in ("skills", "skillsSkipped"):
+        value["execution"].pop(key, None)
+    return _encode(value)
+
+
 def validate(db, row):
-    if row["snapshot"] != _snapshot(db, row["session_id"]):
+    if _without_carried_skills(row["snapshot"]) != _snapshot(db, row["session_id"]):
         raise tasks.TaskError(
             "queue_review_required", "Settings changed; review this queued message."
         )
