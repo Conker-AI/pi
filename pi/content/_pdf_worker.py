@@ -7,18 +7,18 @@ import sys
 
 
 def extract(raw, maximum):
-    from pypdf import PdfReader, filters
+    from pypdf import PdfReader, overwrite_configuration
 
     # Parser limits supplement process limits, including on Windows where RLIMIT
     # is unavailable. They are not an OS memory sandbox.
-    for key in (
-        "ZLIB_MAX_OUTPUT_LENGTH",
-        "LZW_MAX_OUTPUT_LENGTH",
-        "RUN_LENGTH_MAX_OUTPUT_LENGTH",
-        "MAX_ARRAY_BASED_STREAM_OUTPUT_LENGTH",
-        "MAX_DECLARED_STREAM_LENGTH",
-    ):
-        setattr(filters, key, 8 * 1024 * 1024)
+    limit = 8 * 1024 * 1024
+    overwrite_configuration(
+        zlib_maximum_output_length=limit,
+        lzw_maximum_output_length=limit,
+        run_length_maximum_output_length=limit,
+        array_based_stream_maximum_output_length=limit,
+        maximum_declared_stream_length=limit,
+    )
     reader = PdfReader(io.BytesIO(raw), strict=True, root_object_recovery_limit=1000)
     if reader.is_encrypted:
         return {"error": "encrypted"}

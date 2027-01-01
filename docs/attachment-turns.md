@@ -17,7 +17,7 @@ the message. Forgotten files retain an unavailable reference without their name
 or bytes, so reopening history cannot revive removed content.
 
 This path supports UTF-8 plain text/Markdown/CSV/JSON, DOCX body text, and PDF text
-layers. PDF extraction uses pypdf 6.18.1 in a short-lived isolated Python process:
+layers. PDF extraction uses pypdf 7.4.2 in a short-lived isolated Python process:
 10 MiB input, 200 pages, 200,000 extracted characters, 16 MiB aggregate page content
 streams, a ten-second deadline, and at most two workers per Pi process. Linux workers
 also apply a 512 MiB address-space ceiling and eight-second CPU limit. Windows uses
